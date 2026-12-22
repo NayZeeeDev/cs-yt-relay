@@ -14,7 +14,26 @@
 (() => {
     const q = new URLSearchParams(location.search);
     const bg = q.get('bg');
-    let player = null, timer = 0;
+    let player = null, timer = 0, startTimer = 0, mutedStart = false;
+    // Sound autoplay can be held back inside frames. If a song doesn't start by itself, start it muted (always allowed),
+    // then turn the sound on; if that is refused too, ask the loading screen to show "click to turn the music on".
+    function ensureStarted() {
+        clearTimeout(startTimer);
+        startTimer = setTimeout(() => {
+            if (!player || player.getPlayerState() === 1) return;
+            mutedStart = true;
+            player.mute();
+            player.playVideo();
+            send({ ev: 'muted-start' });
+        }, 3500);
+    }
+    function tryUnmute() {
+        player.unMute();
+        setTimeout(() => {
+            if (player.isMuted() || player.getPlayerState() !== 1) send({ ev: 'need-click' });
+            else { mutedStart = false; send({ ev: 'sound-on' }); }
+        }, 700);
+    }
     const send = (m) => parent.postMessage(Object.assign({ csyt: true }, m), '*');
     window.onYouTubeIframeAPIReady = () => {
         player = new YT.Player('p', {
@@ -25,6 +44,7 @@
                 onReady: () => { if (bg) player.mute(); send({ ev: 'ready' }); },
                 onError: (e) => send({ ev: 'error', code: e.data }),
                 onStateChange: (e) => {
+                    if (!bg && e.data === 1 && mutedStart) setTimeout(tryUnmute, 400);
                     const d = player.getVideoData ? player.getVideoData() : {};
                     send({ ev: 'state', state: e.data, title: d.title, author: d.author, dur: player.getDuration() });
                     clearInterval(timer);
@@ -36,8 +56,9 @@
     window.addEventListener('message', (e) => {
         const m = e.data || {};
         if (!m.csyt || !player || bg) return;
-        if (m.cmd === 'load') player.loadVideoById(m.id);
-        else if (m.cmd === 'play') player.playVideo();
+        if (m.cmd === 'load') { player.loadVideoById(m.id); ensureStarted(); }
+        else if (m.cmd === 'play') { player.playVideo(); ensureStarted(); }
+        else if (m.cmd === 'unmute') { player.unMute(); player.playVideo(); setTimeout(() => send({ ev: player.isMuted() ? 'need-click' : 'sound-on' }), 500); }
         else if (m.cmd === 'pause') player.pauseVideo();
         else if (m.cmd === 'stop') player.stopVideo();
         else if (m.cmd === 'seek') player.seekTo(m.t, true);
