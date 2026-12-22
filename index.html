@@ -47,7 +47,7 @@
             else if (m.cmd === 'seek') { if (running) open(m.t || 0); else start = m.t || 0; }
             else if (m.cmd === 'volume' || m.cmd === 'unmute') {
                 const want = m.cmd === 'unmute' ? false : !(m.v > 0);
-                if (m.cmd === 'unmute' || want !== muted) { muted = want; if (running) open(elapsed()); }
+                if (want !== muted) { muted = want; if (running) open(elapsed()); }
             }
         });
         send({ ev: 'ready', ver: VER, mode: 'plain' });
@@ -66,7 +66,7 @@
             player.mute();
             player.playVideo();
             send({ ev: 'muted-start' });
-        }, 3500);
+        }, 15000);
     }
     // YouTube only allows sound after a click inside its own frame. The loading screen lets that click through to the
     // video; the click focuses the YouTube frame (this page blurs) and usually pauses it. Then sound on + play.
