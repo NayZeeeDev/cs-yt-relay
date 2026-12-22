@@ -15,7 +15,45 @@
     const q = new URLSearchParams(location.search);
     const bg = q.get('bg');
     const first = q.get('v');                 // music: the first song is passed in the address (same as the background, which plays reliably)
-    const VER = '1.2.6';
+    const VER = '1.2.7';
+    const send = (m) => parent.postMessage(Object.assign({ csyt: true }, m), '*');
+    // ?plain=1: the song plays in a plain looping YouTube embed (no IFrame API), the same kind of player TV scripts use.
+    // It reports nothing back, so this page keeps its own clock for the elapsed time.
+    if (q.get('plain')) {
+        let id = first || '', start = 0, t0 = 0, muted = q.get('m') === '1', running = false;
+        const box = document.getElementById('p');
+        const elapsed = () => (running ? (Date.now() - t0) / 1000 : start);
+        function open(sec) {
+            if (!id) return;
+            start = Math.max(0, sec || 0);
+            const f = document.createElement('iframe');
+            f.allow = 'autoplay; encrypted-media';
+            f.referrerPolicy = 'strict-origin-when-cross-origin';
+            f.src = 'https://www.youtube-nocookie.com/embed/' + id + '?' + new URLSearchParams({ autoplay: 1, mute: muted ? 1 : 0, loop: 1, playlist: id,
+                controls: 0, disablekb: 1, fs: 0, rel: 0, playsinline: 1, iv_load_policy: 3, modestbranding: 1, start: Math.floor(start) });
+            f.addEventListener('load', () => send({ ev: 'state', state: 1 }));
+            box.replaceChildren(f);
+            t0 = Date.now() - start * 1000; running = true;
+        }
+        function close(keep) { start = keep ? elapsed() : 0; running = false; box.replaceChildren(); }
+        setInterval(() => running && send({ ev: 'time', cur: elapsed(), dur: 0 }), 1000);
+        window.addEventListener('message', (e) => {
+            const m = e.data || {};
+            if (!m.csyt) return;
+            if (m.cmd === 'load') { if (m.id !== id || !running) { id = m.id; open(0); } }
+            else if (m.cmd === 'play') { if (!running) { open(start); } }
+            else if (m.cmd === 'pause') { close(true); send({ ev: 'state', state: 2 }); }
+            else if (m.cmd === 'stop') close(false);
+            else if (m.cmd === 'seek') { if (running) open(m.t || 0); else start = m.t || 0; }
+            else if (m.cmd === 'volume' || m.cmd === 'unmute') {
+                const want = m.cmd === 'unmute' ? false : !(m.v > 0);
+                if (m.cmd === 'unmute' || want !== muted) { muted = want; if (running) open(elapsed()); }
+            }
+        });
+        send({ ev: 'ready', ver: VER, mode: 'plain' });
+        if (id) open(0);
+        return;
+    }
     let awaitingClick = false;
     let player = null, timer = 0, startTimer = 0, mutedStart = false;
     // Sound autoplay can be held back inside frames. If a song doesn't start by itself, start it muted (always allowed),
@@ -49,7 +87,6 @@
             else { mutedStart = false; awaitingClick = false; send({ ev: 'sound-on' }); }
         }, 700);
     }
-    const send = (m) => parent.postMessage(Object.assign({ csyt: true }, m), '*');
     window.onYouTubeIframeAPIReady = () => {
         player = new YT.Player('p', {
             width: '100%', height: '100%', videoId: bg || first || undefined,
