@@ -15,7 +15,8 @@
     const q = new URLSearchParams(location.search);
     const bg = q.get('bg');
     const first = q.get('v');                 // music: the first song is passed in the address (same as the background, which plays reliably)
-    const VER = '1.2.5';
+    const VER = '1.2.6';
+    let awaitingClick = false;
     let player = null, timer = 0, startTimer = 0, mutedStart = false;
     // Sound autoplay can be held back inside frames. If a song doesn't start by itself, start it muted (always allowed),
     // then turn the sound on; if that is refused too, ask the loading screen to show "click to turn the music on".
@@ -29,11 +30,23 @@
             send({ ev: 'muted-start' });
         }, 3500);
     }
+    // YouTube only allows sound after a click inside its own frame. The loading screen lets that click through to the
+    // video; the click focuses the YouTube frame (this page blurs) and usually pauses it. Then sound on + play.
+    function clicked() {
+        if (!awaitingClick || !player) return;
+        setTimeout(() => {
+            player.unMute(); player.setVolume(Math.max(player.getVolume ? player.getVolume() : 35, 5)); player.playVideo();
+            setTimeout(() => {
+                if (!player.isMuted()) { awaitingClick = false; mutedStart = false; send({ ev: 'sound-on' }); }
+            }, 600);
+        }, 120);
+    }
+    window.addEventListener('blur', clicked);
     function tryUnmute() {
         player.unMute();
         setTimeout(() => {
-            if (player.isMuted() || player.getPlayerState() !== 1) send({ ev: 'need-click' });
-            else { mutedStart = false; send({ ev: 'sound-on' }); }
+            if (player.isMuted() || player.getPlayerState() !== 1) { awaitingClick = true; send({ ev: 'need-click' }); }
+            else { mutedStart = false; awaitingClick = false; send({ ev: 'sound-on' }); }
         }, 700);
     }
     const send = (m) => parent.postMessage(Object.assign({ csyt: true }, m), '*');
@@ -46,7 +59,8 @@
                 onReady: () => { if (bg) player.mute(); send({ ev: 'ready', ver: VER, mode: bg ? 'bg' : 'music' }); if (!bg && first) ensureStarted(); },
                 onError: (e) => send({ ev: 'error', code: e.data }),
                 onStateChange: (e) => {
-                    if (!bg && e.data === 1 && mutedStart) setTimeout(tryUnmute, 400);
+                    if (!bg && e.data === 1 && mutedStart && !awaitingClick) setTimeout(tryUnmute, 400);
+                    if (!bg && awaitingClick && e.data === 2) clicked();          // the click on the video paused it: resume with sound
                     const d = player.getVideoData ? player.getVideoData() : {};
                     send({ ev: 'state', state: e.data, title: d.title, author: d.author, dur: player.getDuration() });
                     clearInterval(timer);
